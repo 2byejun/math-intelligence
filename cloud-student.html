@@ -1,0 +1,43 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>학생 자동 연결</title>
+<style>*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;max-width:620px;margin:0 auto;padding:18px;background:#f2f7f7;color:#153d4b}h1{font-size:26px}h2{font-size:19px}section{background:#fff;border:1px solid #cfdddd;border-radius:14px;padding:18px;margin:14px 0}button{min-height:46px;padding:12px;margin:6px 0;width:100%;font:inherit;background:#176c70;color:white;border:1px solid #176c70;border-radius:9px}button.secondary{background:white;color:#176c70}button.danger{background:white;color:#a13731;border-color:#e2b9b5}button:disabled{opacity:.5}a{color:#176c70}.status{background:#e6f3f1;padding:10px;border-radius:9px;white-space:pre-wrap}.muted{color:#4f6974}[hidden]{display:none!important}</style></head><body>
+<a href="index.html">← 학습 홈</a><h1>학생 자동 연결</h1>
+<section><h2 id="mode">학생 등록</h2><p>부모님과 함께 설정하세요. 문제은행과 맞춤 학습의 일별 풀이 횟수·정답·독립 풀이 통계(최근 90일)가 부모님에게 전송됩니다. 이름·연락처·답안은 전송하지 않습니다. 인터넷이 끊기면 기기에 저장하고 다시 연결되면 전송합니다. 인증 ID와 접속 로그는 남을 수 있습니다.</p>
+<p id="recoverHelp" hidden>기기 변경은 문제은행 기록이 없는 새 브라우저에서 진행하세요. 기존 서버 통계는 유지되며, 예전 기기의 개별 답안·오답 이력은 복원되지 않습니다. 새 기기에서 학습을 시작하기 전에 연결을 완료하세요.</p>
+<label><input type="checkbox" id="consent"> 부모님이 동의했고 이 기기의 학습 기록이 내 기록임을 확인합니다.</label><button id="claim">초대 연결 및 자동 전송 시작</button><button id="resume" class="secondary" hidden>중단된 기기 연결 확인</button><p id="status" class="status" role="status"></p></section>
+<section><h2>학습 연결 관리</h2><button id="sync" class="secondary">지금 전송 확인</button><button id="remove" class="danger">연결 및 클라우드 기록 삭제</button><p class="muted">기기를 바꾸려면 부모님께 재연결 초대를 요청하세요. 연결 삭제는 서버 기록을 영구 삭제하는 기능입니다.</p></section><p class="muted"><small>V2.16</small></p>
+<script src="student-engine.js"></script><script src="cloud-config.js"></script><script src="captcha-config.js"></script><script src="captcha.js"></script><script src="cloud-engine.js"></script>
+<script>
+'use strict';const $=id=>document.getElementById(id),C=MathCloud;
+const hash=location.hash.slice(1),reconnect=hash.startsWith('reconnect='),params=new URLSearchParams(hash),token=reconnect?params.get('reconnect'):hash,expectedId=reconnect?params.get('id'):null;
+const valid=typeof token==='string'&&/^[a-f0-9]{64}$/.test(token)&&(!reconnect||typeof expectedId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expectedId)),hasPending=()=>!!localStorage.getItem(C.pendingKey);
+const status=t=>$('status').textContent=t;let busy=false;
+const run=async(b,f)=>{if(busy)return;busy=true;b.disabled=true;try{await f()}catch(e){status(C.authErrorMessage(e)||(e instanceof Error?e.message:'작업이 완료되지 않았습니다. 연결 상태를 확인하고 부모님께 문의하세요.'))}finally{busy=false;b.disabled=false;update()}};
+function update(){const bound=!!localStorage.getItem(C.bindingKey),pending=hasPending();$('claim').disabled=!valid||bound;$('resume').hidden=!pending||bound;$('recoverHelp').hidden=!(reconnect||pending);$('mode').textContent=reconnect||pending?'새 기기 연결 복구':'학생 등록';$('claim').textContent=reconnect?'기존 학생 연결 복구':'초대 연결 및 자동 전송 시작';$('remove').disabled=!bound;$('sync').disabled=!bound}
+function profile(){let p=MathStudent.read(localStorage);if(!p)p=MathStudent.create(localStorage,'학생','미설정');return p}
+function consent(){if(!$('consent').checked)throw Error('부모님 동의가 필요합니다.');if(localStorage.getItem(C.bindingKey))throw Error('이미 연결된 기기입니다. 새 브라우저에서 진행하세요.')}
+function done(){history.replaceState(null,'',location.pathname);status('학생 연결 완료. 학습 홈에서 시작하세요.');update()}
+async function finishRecovery(p,x){C.clearSyncState();C.completeReconnect(localStorage,p.id,x);done();await C.sync()}
+async function recover(useToken){
+ consent();const p=profile();
+ if(!hasPending()){
+  if(!useToken||!reconnect||!valid)throw Error('유효한 재연결 초대가 필요합니다.');
+  // Confirm this auth session is fresh, then persist pending intent before the claim.
+  if(await C.rpc('student','math_student_status',{},true))throw Error('이미 다른 학생 인증이 있습니다. 새 브라우저 사용 필요');
+  C.beginReconnect(localStorage,p.id,expectedId);
+ }else C.beginReconnect(localStorage,p.id,expectedId);
+ let x=await C.rpc('student','math_student_status');
+ if(x){await finishRecovery(p,x);return}
+ if(!useToken||!reconnect||!valid)throw Error('연결이 아직 완료되지 않았습니다. 부모님이 보낸 재연결 링크를 다시 여세요.');
+ let id;
+ try{id=await C.rpc('student','math_claim_student_reconnect',{p_token:token})}
+ catch(e){x=await C.rpc('student','math_student_status');if(!x)throw Error('재연결 초대가 만료 또는 취소되었거나 계정이 이미 사용 중입니다. 부모님에게 새 초대를 요청하세요.')}
+ x=x||await C.rpc('student','math_student_status');
+ if(!x||(id&&x.id!==id))throw Error('서버 연결 확인 중입니다. 중단된 기기 연결 확인을 다시 눌러주세요.');
+ await finishRecovery(p,x)
+}
+$('claim').onclick=()=>run($('claim'),async()=>{if(reconnect){await recover(true);return}consent();if(hasPending())throw Error('기기 복구가 진행 중입니다. 중단된 기기 연결을 먼저 확인하세요.');if(!valid)throw Error('유효한 초대 링크가 필요합니다.');const p=profile(),id=await C.rpc('student','math_claim_student',{p_token:token},true);localStorage.setItem(C.bindingKey,JSON.stringify({id,localId:p.id}));done();await C.sync()});
+$('resume').onclick=()=>run($('resume'),()=>recover(false));
+$('sync').onclick=()=>run($('sync'),async()=>{if(!C.binding())throw Error('연결되지 않았습니다.');await C.sync()});
+$('remove').onclick=()=>run($('remove'),async()=>{const b=C.binding();if(!b)throw Error('연결 없음');if(!confirm('서버 기록과 연결을 영구 삭제할까요? 기기 기록은 유지됩니다.'))return;const ok=await C.rpc('student','math_delete_student',{p_id:b.id});if(!ok)throw Error('서버 연결 권한이 없습니다. 부모님에게 문의하세요.');localStorage.removeItem(C.bindingKey);localStorage.removeItem(C.pendingKey);C.clearSyncState();status('연결 삭제 완료. 새 연결은 부모님에게 문의하세요.')});
+addEventListener('math-cloud-status',e=>status(e.detail));update();if(hasPending()&&!localStorage.getItem(C.bindingKey))status('중단된 기기 연결이 있습니다. 부모님 동의 후 연결 확인을 눌러주세요.');
+</script></body></html>

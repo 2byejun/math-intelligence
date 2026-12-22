@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>부모 학습 관리</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:700px;padding:18px;background:#f2f7f7;color:#153d4b;font:16px/1.55 system-ui,sans-serif}h1{font-size:26px;margin:6px 0 18px}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}section{background:#fff;border:1px solid #cfdddd;border-radius:14px;padding:18px;margin:14px 0}button,input,textarea{font:inherit;max-width:100%;padding:10px;border:1px solid #a8c3c5;border-radius:9px}button{min-height:44px;background:#176c70;color:#fff;cursor:pointer;margin:4px 4px 4px 0}button.secondary{background:white;color:#176c70}button.danger{background:white;color:#a13731;border-color:#e2b9b5}button:disabled{opacity:.55;cursor:wait}input:not([type=checkbox]),textarea{width:100%;margin:6px 0}textarea{resize:vertical;overflow-wrap:anywhere;word-break:break-all}p{margin:8px 0}a{color:#176c70}small,.muted{color:#4f6974}main[hidden],#adminGate[hidden],[hidden]{display:none!important}.actions{display:flex;flex-wrap:wrap;gap:4px}.status{background:#e6f3f1;padding:10px;border-radius:9px;white-space:pre-wrap}.warning{background:#fff5df;border:1px solid #e4c990;color:#653f00;padding:10px;border-radius:9px}.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.stats span{background:#f0f6f6;padding:12px;border-radius:9px}.stats strong{display:block;font-size:22px}.badge{display:inline-block;background:#e6f3f1;border-radius:99px;padding:3px 10px;color:#176c70;font-size:13px}.heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+</style></head><body>
+<a href="index.html">← 학습 홈</a><h1>부모 자동 학습 관리</h1>
+<section id="adminGate"><p id="adminStatus"></p></section>
+<main hidden id="adminContent">
+<section><h2>학생 추가 및 초대</h2><p class="muted">학생 별명은 이 브라우저에만 저장됩니다. 초대 링크는 24시간 동안 한 번만 사용 가능합니다.</p><label><input id="consent" type="checkbox"> 자녀 학습 요약의 클라우드 저장에 동의합니다.</label><input id="alias" maxlength="40" placeholder="학생 별명 (기기 내부 저장)" autocomplete="off"><button id="add">학생 추가 및 초대</button><div id="invite" hidden></div></section>
+<button id="refresh" class="secondary">학습 결과 새로고침</button><p id="status" class="status" role="status"></p><div id="roster"></div>
+<section><h2>부모 계정 복구</h2><p>스마트폰을 분실하거나 교체할 때 사용할 복구 코드입니다. 다른 사람에게 보내지 말고 안전한 곳에 별도로 보관하세요.</p><p class="warning">복구 코드를 가진 사람이 가족 관리 권한을 이전할 수 있습니다. 코드는 한 번만 사용되며, 재발급·취소 시 이전 코드는 무효가 됩니다. 코드와 기존 브라우저를 모두 잃으면 복구할 수 없습니다.</p>
+<div class="actions"><button id="issueRecovery">복구 코드 발급 / 재발급</button><button id="revokeRecovery" class="secondary">복구 코드 취소</button></div>
+<div id="secret" hidden><label for="recoveryCode">복구 코드 (별도 보관)</label><textarea id="recoveryCode" readonly rows="3" spellcheck="false" autocomplete="off"></textarea><div class="actions"><button id="copyRecovery" class="secondary">코드 복사</button><button id="hideRecovery" class="secondary">코드 숨기기</button></div></div>
+<h3 style="margin-top:18px">새 부모 기기에서 복구</h3><p class="muted">새 브라우저에서 기존 복구 코드를 입력하세요. 기존 자녀 전체를 이전하고 이전 부모 기기의 서버 접근을 해제합니다. 기존 학생은 계속 학습할 수 있습니다.</p>
+<label for="restoreCode">복구 코드 입력</label><input id="restoreCode" type="password" autocomplete="off" spellcheck="false" maxlength="80"><button id="recover">기존 부모 계정 복구</button>
+<p id="recoveryStatus" class="status" role="status"></p></section>
+<a href="parent.html">기존 파일 보고서 관리</a><p class="muted"><small>V2.16</small></p></main>
+<script src="cloud-config.js"></script><script src="captcha-config.js"></script><script src="captcha.js"></script><script src="cloud-engine.js"></script><script src="admin-pin.js"></script>
+<script>
+'use strict';const $=id=>document.getElementById(id),C=MathCloud;
+const make=(tag,t,cls)=>{const e=document.createElement(tag);e.textContent=t;if(cls)e.className=cls;return e};
+const status=t=>$('status').textContent=t,recStatus=t=>$('recoveryStatus').textContent=t;
+const aliases=()=>JSON.parse(localStorage.getItem(C.aliasKey)||'{}');
+let loading=false,actionBusy=false;
+async function action(button,fn,output=status){if(actionBusy)return;actionBusy=true;button.disabled=true;try{await fn()}catch(e){output(C.authErrorMessage(e)||'작업 미완료. 네트워크 또는 계정 상태를 확인하고 다시 시도하세요. 복구 작업 중 오류라면 먼저 학습 목록을 새로고침하세요.')}finally{button.disabled=false;actionBusy=false}}
+function hideCode(){$('recoveryCode').value='';$('secret').hidden=true}
+function hideInvite(){$('invite').replaceChildren();$('invite').hidden=true}
+function showInvite(token,reconnect=false,id){
+ if(!/^[a-f0-9]{64}$/.test(token))throw Error('invalid token');
+ const u=new URL('cloud-student.html',location.href);u.hash=reconnect?('reconnect='+token+'&id='+id):token;
+ const field=make('textarea','');field.readOnly=true;field.rows=2;field.value=u.href;
+ const share=make('button','초대 링크 복사','secondary');share.onclick=async()=>{try{await navigator.clipboard.writeText(u.href);status('초대 링크를 복사했습니다. 해당 학생에게만 전달하세요.')}catch{field.select();status('선택된 링크를 직접 복사하세요.')}};
+ const hide=make('button','링크 숨기기','secondary');hide.onclick=hideInvite;
+ $('invite').replaceChildren(make('p',reconnect?'기기 변경용 초대 · 기존 기기는 새 기기 연결 성공 시 해제됩니다.':'새 학생 초대'),field,share,hide);$('invite').hidden=false;
+ $('invite').scrollIntoView({block:'nearest'});
+}
+async function refresh(){
+ if(loading||$('adminContent').hidden)return;loading=true;
+ try{
+  const rows=await C.rpc('parent','math_list_students'),names=aliases(),nodes=[];
+  for(const r of rows){
+   const s=make('section',''),head=make('div','','heading');head.append(make('h2',names[r.id]||'학생 '+r.id.slice(-8)),make('span',r.connected?'연결됨':'초대 대기','badge'));s.append(head);
+   const d=r.reports.find(x=>x.day===C.date(new Date()));s.append(make('p',d?'오늘 '+d.attempts+'회 풀이 · 정답 '+Math.round(100*d.correct/d.attempts)+'% · 독립 정답 '+d.independent+'/'+d.first_count:'오늘 수신 기록 없음'));
+   for(const x of r.reports.slice(0,7))s.append(make('p',x.day+' · '+x.attempts+'회 · 정답 '+x.correct+'회 · 독립 정답 '+x.independent+'회','muted'));
+   if(r.reports[0])s.append(make('small','최근 수신 '+new Date(r.reports[0].updated_at).toLocaleString()));
+   const actions=make('div','','actions'),rename=make('button','별명 변경','secondary'),replace=make('button','기기 변경 / 재연결'),cancel=make('button','재연결 초대 취소','secondary'),del=make('button','연결 및 서버 기록 삭제','danger');
+   rename.onclick=()=>{const n=prompt('기기 내부에 저장할 별명',names[r.id]||'');if(n===null)return;if(!n.trim()||n.trim().length>40){status('별명을 1~40자로 입력하세요.');return}const current=aliases();current[r.id]=n.trim();localStorage.setItem(C.aliasKey,JSON.stringify(current));void refresh()};
+   replace.onclick=()=>action(replace,async()=>{if(!confirm('이 학생에게 새 기기 연결용 초대를 발급할까요? 이전에 발급한 초대는 무효이며 새 기기 연결 전까지 기존 기기는 유지됩니다.'))return;hideInvite();const token=await C.rpc('parent','math_issue_student_reconnect',{p_id:r.id});showInvite(token,true,r.id)});
+   cancel.onclick=()=>action(cancel,async()=>{if(!confirm('이 학생의 미사용 재연결 초대를 취소할까요?'))return;const ok=await C.rpc('parent','math_revoke_student_reconnect',{p_id:r.id});hideInvite();status(ok?'재연결 초대 취소 완료':'취소할 재연결 초대 없음')});
+   del.onclick=()=>action(del,async()=>{if(!confirm('학생 연결 및 서버 학습 기록을 영구 삭제할까요? 이 작업은 기기 변경과 다릅니다.'))return;const ok=await C.rpc('parent','math_delete_student',{p_id:r.id});if(!ok)throw Error('삭제 실패');await refresh()});
+   actions.append(rename,replace,cancel,del);s.append(actions);nodes.push(s)
+  }
+  $('roster').replaceChildren(...nodes);status(rows.length?'조회 완료 '+new Date().toLocaleTimeString():'연결된 학생 없음. 새 학생을 추가하거나 기존 부모 계정을 복구하세요.');
+ }catch{status('조회 미완료. 처음 사용한다면 학생을 추가하거나 기존 부모 계정을 복구하세요.')}finally{loading=false}
+}
+$('add').onclick=()=>action($('add'),async()=>{if(!$('consent').checked||!$('alias').value.trim()){status('동의 및 별명을 입력하세요.');return}const r=await C.rpc('parent','math_create_student',{},true),names=aliases();names[r.id]=$('alias').value.trim();localStorage.setItem(C.aliasKey,JSON.stringify(names));showInvite(r.token);$('alias').value='';await refresh()});
+$('issueRecovery').onclick=()=>action($('issueRecovery'),async()=>{if(!confirm('복구 코드를 발급할까요? 이미 발급한 복구 코드는 무효가 됩니다.'))return;hideCode();const code=await C.rpc('parent','math_issue_parent_recovery');if(!/^[a-f0-9]{64}$/.test(code))throw Error('invalid code');$('recoveryCode').value=code;$('secret').hidden=false;recStatus('발급 완료. 복구 코드를 안전한 곳에 보관하세요.')},recStatus);
+$('copyRecovery').onclick=async()=>{try{await navigator.clipboard.writeText($('recoveryCode').value);recStatus('복구 코드를 복사했습니다. 비밀번호처럼 안전하게 보관하세요.')}catch{$('recoveryCode').select();recStatus('선택된 코드를 직접 복사하세요.')}};
+$('hideRecovery').onclick=hideCode;
+$('revokeRecovery').onclick=()=>action($('revokeRecovery'),async()=>{if(!confirm('현재 복구 코드를 무효화할까요?'))return;const ok=await C.rpc('parent','math_revoke_parent_recovery');hideCode();recStatus(ok?'복구 코드 취소 완료':'취소할 코드 없음')},recStatus);
+$('recover').onclick=()=>action($('recover'),async()=>{const code=$('restoreCode').value.trim();if(!/^[a-f0-9]{64}$/.test(code)){recStatus('복구 코드 64자리를 입력하세요.');return}if(!confirm('기존 부모 계정을 이 브라우저로 이전할까요? 기존 부모 기기의 서버 관리 권한과 기존 미사용 학생 초대는 무효화됩니다.'))return;$('restoreCode').value='';
+ const list=await C.rpc('parent','math_list_students',{},true);if(list.length!==0){recStatus('현재 연결된 가족이 있습니다. 새 브라우저에서 복구하세요.');return}
+ const n=await C.rpc('parent','math_recover_parent',{p_code:code},true);if(!Number.isInteger(n)||n<1)throw Error('invalid result');
+ hideCode();hideInvite();recStatus('복구 완료 · 학생 '+n+'명 이전. 별명을 다시 지정하고 새 복구 코드를 발급하세요.');await refresh()
+},recStatus);
+$('refresh').onclick=refresh;new MutationObserver(()=>{if(!$('adminContent').hidden)refresh();else{hideCode();hideInvite();$('restoreCode').value=''}}).observe($('adminContent'),{attributes:true,attributeFilter:['hidden']});window.addEventListener('pagehide',()=>{hideCode();hideInvite();$('restoreCode').value=''});setInterval(()=>{if(!document.hidden)refresh()},60000);
+</script></body></html>
